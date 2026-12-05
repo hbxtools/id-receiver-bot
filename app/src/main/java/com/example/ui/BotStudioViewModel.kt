@@ -373,6 +373,12 @@ class BotStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 setShowAdminSheet(true)
             }
             else -> {
+                if (raw.lowercase().startsWith("/search")) {
+                    val query = raw.substringAfter(" ", "").trim()
+                    appendOutgoing(raw)
+                    handleSearchCommand(query)
+                    return
+                }
                 val activeCat = _uiState.value.pendingCategory
                 if (activeCat != null) {
                     processPastedLines(raw, activeCat)
@@ -382,7 +388,7 @@ class BotStudioViewModel(application: Application) : AndroidViewModel(applicatio
                         SimChatMessage(
                             id = newId(),
                             isOutgoing = false,
-                            body = "কমান্ডটি বোঝা যায়নি। ডেটা পাঠাতে আগে “ফাইল সাবমিট” বাটনে ট্যাপ করুন অথবা /help লিখুন।"
+                            body = "কমান্ডটি বোঝা যায়নি। ডেটা পাঠাতে “ফাইল সাবমিট” বাটনে ট্যাপ করুন, আইডি খুঁজতে `/search 101` লিখুন অথবা /help দেখুন।"
                         )
                     )
                 }
@@ -491,8 +497,59 @@ class BotStudioViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
-    fun exportUniqueCsvToUri(uri: Uri) {
-        val records = _uiState.value.storedRecords
+    private fun handleSearchCommand(query: String) {
+        if (query.isBlank()) {
+            appendBotMessage(
+                SimChatMessage(
+                    id = newId(),
+                    isOutgoing = false,
+                    body = "ব্যবহার: /search <ID বা নাম>\nযেমন: /search 101"
+                )
+            )
+            return
+        }
+        val matches = _uiState.value.storedRecords.filter { rec ->
+            rec.key.contains(query, ignoreCase = true) ||
+                rec.colB.contains(query, ignoreCase = true) ||
+                rec.colC.contains(query, ignoreCase = true)
+        }
+        if (matches.isEmpty()) {
+            appendBotMessage(
+                SimChatMessage(
+                    id = newId(),
+                    isOutgoing = false,
+                    title = "কোনো রেকর্ড পাওয়া যায়নি",
+                    body = "“$query” নামে এখনো কোনো রেকর্ড সাবমিট করা হয়নি (অর্থাৎ এটি নতুন/ইউনিক)।"
+                )
+            )
+        } else {
+            val preview = matches.take(8).joinToString("\n") { rec ->
+                val details = listOf(rec.colB, rec.colC).filter { it.isNotBlank() }.joinToString(" • ")
+                if (details.isNotEmpty()) "• ${rec.key} — $details [${rec.categoryName}]"
+                else "• ${rec.key} [${rec.categoryName}]"
+            }
+            val extra = if (matches.size > 8) "\n…আরও ${matches.size - 8} টি রেকর্ড রয়েছে।" else ""
+            appendBotMessage(
+                SimChatMessage(
+                    id = newId(),
+                    isOutgoing = false,
+                    title = "পাওয়া গেছে: ${matches.size} টি রেকর্ড",
+                    body = "$preview$extra"
+                )
+            )
+        }
+    }
+
+    fun deleteStoredRecord(recordKey: String) {
+        viewModelScope.launch {
+            receiverStore.deleteRecord(recordKey)
+            postSnackbar("“$recordKey” রেকর্ডটি মুছে ফেলা হয়েছে")
+        }
+    }
+
+    fun exportUniqueCsvToUri(uri: Uri, categoryFilter: String? = null) {
+        val all = _uiState.value.storedRecords
+        val records = if (categoryFilter.isNullOrBlank()) all else all.filter { it.categoryName == categoryFilter }
         if (records.isEmpty()) {
             postSnackbar("এক্সপোর্ট করার মতো কোনো ইউনিক রেকর্ড নেই")
             return
@@ -510,6 +567,24 @@ class BotStudioViewModel(application: Application) : AndroidViewModel(applicatio
                 postSnackbar("${records.size} টি ইউনিক রেকর্ড এক্সপোর্ট হয়েছে!")
             }.onFailure { err ->
                 postSnackbar(err.localizedMessage ?: "এক্সপোর্ট ব্যর্থ হয়েছে")
+            }
+        }
+    }
+
+    fun exportSampleTemplateToUri(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val headerCsv = "ID,Title_or_Name,Note\n"
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(headerCsv.toByteArray(Charsets.UTF_8))
+                    } ?: error("ফাইল লেখা যায়নি")
+                }
+            }
+            result.onSuccess {
+                postSnackbar("খালি CSV টেমপ্লেট সেভ হয়েছে!")
+            }.onFailure { err ->
+                postSnackbar(err.localizedMessage ?: "টেমপ্লেট সেভ করা যায়নি")
             }
         }
     }

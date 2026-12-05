@@ -95,6 +95,18 @@ import com.example.data.ChatBubbleKind
 import com.example.data.InlineBotAction
 import com.example.data.ReceiverBotConfig
 import com.example.data.SimChatMessage
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.example.data.StoredRecord
 import com.example.data.SubmissionCategory
 import com.example.data.SubmissionReport
 import com.example.ui.theme.ChatCanvasDark
@@ -127,11 +139,13 @@ import java.util.Locale
 fun BotSimulatorScreen(
     state: BotStudioUiState,
     onPickFile: () -> Unit,
-    onExportCsv: () -> Unit,
+    onExportCsv: (String?) -> Unit,
+    onExportTemplate: () -> Unit,
     viewModel: BotStudioViewModel,
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
+    val clipboard = LocalClipboardManager.current
     val listState = rememberLazyListState()
     val timeFormat = remember { SimpleDateFormat("h:mm a", Locale.US) }
     val dateFormat = remember { SimpleDateFormat("MMMM d", Locale.US) }
@@ -191,7 +205,23 @@ fun BotSimulatorScreen(
                         message = msg,
                         timeText = timeFormat.format(Date(msg.timestamp)),
                         isDark = isDark,
-                        onInlineAction = { viewModel.onInlineActionClick(it) }
+                        onInlineAction = { viewModel.onInlineActionClick(it) },
+                        onCopyReport = { report ->
+                            val text = buildString {
+                                appendLine("📥 সাবমিশন রিপোর্ট")
+                                appendLine("━━━━━━━━━━━━━━")
+                                appendLine("📁 ক্যাটাগরি: ${report.categoryName}")
+                                appendLine("📄 ফাইল: ${report.fileName}")
+                                appendLine("📊 মোট রো: ${report.totalRows}")
+                                appendLine("✅ গৃহীত (নতুন): ${report.acceptedNew}")
+                                appendLine("♻️ ডুপ্লিকেট (বাদ): ${report.duplicatesSkipped}")
+                                if (report.invalidSkipped > 0) {
+                                    appendLine("⚠️ খালি/ত্রুটি (বাদ): ${report.invalidSkipped}")
+                                }
+                            }.trim()
+                            clipboard.setText(AnnotatedString(text))
+                            viewModel.postSnackbar("রিপোর্ট ক্লিপবোর্ডে কপি হয়েছে")
+                        }
                     )
                 }
             }
@@ -305,8 +335,11 @@ fun BotSimulatorScreen(
     if (state.showReportsSheet) {
         ReportsHistorySheet(
             reports = state.reports,
-            uniqueRecordCount = state.storedRecords.size,
+            records = state.storedRecords,
+            categories = state.categories,
             onExportCsv = onExportCsv,
+            onExportTemplate = onExportTemplate,
+            onDeleteRecord = { viewModel.deleteStoredRecord(it) },
             onDismiss = { viewModel.setShowReportsSheet(false) }
         )
     }
@@ -439,7 +472,8 @@ private fun ChatBubbleRow(
     message: SimChatMessage,
     timeText: String,
     isDark: Boolean,
-    onInlineAction: (InlineBotAction) -> Unit
+    onInlineAction: (InlineBotAction) -> Unit,
+    onCopyReport: (SubmissionReport) -> Unit
 ) {
     val alignment = if (message.isOutgoing) Alignment.End else Alignment.Start
     Column(
@@ -569,20 +603,37 @@ private fun ChatBubbleRow(
                     ChatBubbleKind.REPORT_CARD -> {
                         val rep = message.report
                         if (rep != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.UploadFile,
-                                    contentDescription = null,
-                                    tint = ChatInfoSky,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = message.title,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = null,
+                                        tint = ChatInfoSky,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = message.title,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onCopyReport(rep) },
+                                    modifier = Modifier.size(32.dp).testTag("copy_report_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "রিপোর্ট কপি করুন",
+                                        tint = ChatInfoSky,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             HorizontalDivider(
                                 color = Color.White.copy(alpha = 0.28f),
@@ -1121,11 +1172,30 @@ private fun AdminControlSheet(
 @Composable
 private fun ReportsHistorySheet(
     reports: List<SubmissionReport>,
-    uniqueRecordCount: Int,
-    onExportCsv: () -> Unit,
+    records: List<StoredRecord>,
+    categories: List<SubmissionCategory>,
+    onExportCsv: (String?) -> Unit,
+    onExportTemplate: () -> Unit,
+    onDeleteRecord: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val dtFormat = remember { SimpleDateFormat("dd MMM, h:mm a", Locale.US) }
+    var sheetTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+
+    val filteredRecords = remember(records, searchQuery, selectedCategory) {
+        records.filter { rec ->
+            val catOk = selectedCategory == null || rec.categoryName == selectedCategory
+            val q = searchQuery.trim()
+            val qOk = q.isEmpty() ||
+                rec.key.contains(q, ignoreCase = true) ||
+                rec.colB.contains(q, ignoreCase = true) ||
+                rec.colC.contains(q, ignoreCase = true)
+            catOk && qOk
+        }.reversed()
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1134,7 +1204,7 @@ private fun ReportsHistorySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1146,72 +1216,192 @@ private fun ReportsHistorySheet(
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text(
-                    text = "$uniqueRecordCount ইউনিক",
+                    text = "${records.size} ইউনিক",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
 
-            Button(
-                onClick = onExportCsv,
-                enabled = uniqueRecordCount > 0,
-                modifier = Modifier.fillMaxWidth().testTag("export_unique_csv_button")
-            ) {
-                Icon(Icons.Filled.Download, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.reports_export_unique))
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                SegmentedButton(
+                    selected = sheetTab == 0,
+                    onClick = { sheetTab = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(0, 2)
+                ) {
+                    Text("রিপোর্ট (${reports.size})")
+                }
+                SegmentedButton(
+                    selected = sheetTab == 1,
+                    onClick = { sheetTab = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(1, 2)
+                ) {
+                    Text("রেকর্ড (${records.size})")
+                }
             }
 
-            if (reports.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onExportCsv(selectedCategory) },
+                    enabled = filteredRecords.isNotEmpty() || (sheetTab == 0 && records.isNotEmpty()),
+                    modifier = Modifier.weight(1.3f).testTag("export_unique_csv_button")
                 ) {
-                    Text(
-                        text = stringResource(R.string.reports_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (selectedCategory == null) "CSV এক্সপোর্ট" else "ফিল্টার CSV")
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.height(320.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                OutlinedButton(
+                    onClick = onExportTemplate,
+                    modifier = Modifier.weight(1f).testTag("export_template_csv_button")
                 ) {
-                    items(reports, key = { it.id }) { rep ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
+                    Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("টেমপ্লেট")
+                }
+            }
+
+            if (sheetTab == 0) {
+                if (reports.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reports_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(320.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(reports, key = { it.id }) { rep ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = rep.fileName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = dtFormat.format(Date(rep.timestamp)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     Text(
-                                        text = rep.fileName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        text = "ক্যাটাগরি: ${rep.categoryName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
+                                    Spacer(Modifier.height(4.dp))
                                     Text(
-                                        text = dtFormat.format(Date(rep.timestamp)),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "মোট: ${rep.totalRows}  •  গৃহীত: ${rep.acceptedNew}  •  ডুপ্লিকেট: ${rep.duplicatesSkipped}",
+                                        style = MaterialTheme.typography.labelMedium
                                     )
                                 }
-                                Text(
-                                    text = "ক্যাটাগরি: ${rep.categoryName}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "মোট: ${rep.totalRows}  •  গৃহীত: ${rep.acceptedNew}  •  ডুপ্লিকেট: ${rep.duplicatesSkipped}",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("ID, নাম বা নোট খুঁজুন…") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("records_search_input")
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item(key = "cat_all") {
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = { selectedCategory = null },
+                            label = { Text("সব") }
+                        )
+                    }
+                    items(categories, key = { it.id }) { cat ->
+                        FilterChip(
+                            selected = selectedCategory == cat.name,
+                            onClick = {
+                                selectedCategory = if (selectedCategory == cat.name) null else cat.name
+                            },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                }
+
+                if (filteredRecords.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (records.isEmpty()) "কোনো সংরক্ষিত রেকর্ড নেই।" else "খোঁজা অনুযায়ী কোনো রেকর্ড পাওয়া যায়নি।",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(270.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filteredRecords, key = { "${it.key}_${it.submittedAt}" }) { rec ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = rec.key,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontFamily = JetBrainsMonoFontFamily
+                                        )
+                                        val extra = listOf(rec.colB, rec.colC).filter { it.isNotBlank() }.joinToString(" • ")
+                                        if (extra.isNotEmpty()) {
+                                            Text(
+                                                text = extra,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = rec.categoryName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(onClick = { onDeleteRecord(rec.key) }) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = stringResource(R.string.btn_delete),
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

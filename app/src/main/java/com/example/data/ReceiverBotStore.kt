@@ -89,6 +89,16 @@ class ReceiverBotStore(
         }
     }
 
+    suspend fun deleteRecord(recordKey: String) {
+        context.receiverBotDataStore.edit { prefs ->
+            val currentRecords = prefs[Keys.RECORDS_JSON]
+                ?.let { runCatching { recordListAdapter.fromJson(it) }.getOrNull() }
+                ?: emptyList()
+            val updated = currentRecords.filterNot { it.key.equals(recordKey, ignoreCase = true) }
+            prefs[Keys.RECORDS_JSON] = recordListAdapter.toJson(updated)
+        }
+    }
+
     suspend fun resetAllSubmissions() {
         context.receiverBotDataStore.edit { prefs ->
             prefs.remove(Keys.RECORDS_JSON)

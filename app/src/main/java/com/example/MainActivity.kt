@@ -115,11 +115,21 @@ fun BotStudioApp(viewModel: BotStudioViewModel = viewModel()) {
         }
     }
 
+    val pendingExportCategory = remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
     val createCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) {
-            viewModel.exportUniqueCsvToUri(uri)
+            viewModel.exportUniqueCsvToUri(uri, pendingExportCategory.value)
+        }
+    }
+
+    val createTemplateLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportSampleTemplateToUri(uri)
         }
     }
 
@@ -136,8 +146,14 @@ fun BotStudioApp(viewModel: BotStudioViewModel = viewModel()) {
         )
     }
 
-    val launchCsvExport: () -> Unit = {
-        createCsvLauncher.launch("unique_records.csv")
+    val launchCsvExport: (String?) -> Unit = { categoryFilter ->
+        pendingExportCategory.value = categoryFilter
+        val safeName = categoryFilter?.replace(Regex("[^a-zA-Z0-9_]"), "_")?.takeIf { it.isNotBlank() }
+        createCsvLauncher.launch(if (safeName != null) "${safeName}_unique.csv" else "unique_records.csv")
+    }
+
+    val launchTemplateExport: () -> Unit = {
+        createTemplateLauncher.launch("sample_template.csv")
     }
 
     LaunchedEffect(state.snackbarMessage) {
@@ -207,6 +223,7 @@ fun BotStudioApp(viewModel: BotStudioViewModel = viewModel()) {
                             state = state,
                             onPickFile = launchFilePicker,
                             onExportCsv = launchCsvExport,
+                            onExportTemplate = launchTemplateExport,
                             viewModel = viewModel
                         )
                         StudioTab.CONNECT -> ConnectScreen(

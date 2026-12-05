@@ -284,10 +284,27 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     )
 
 
+async def search_record(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = " ".join(context.args).strip()
+    if not query:
+        await update.message.reply_text("ব্যবহার: /search <ID বা নাম>")
+        return
+    rows = conn.execute(
+        "SELECT record_key, col_b, col_c, category FROM records WHERE lower(record_key) LIKE ? OR lower(col_b) LIKE ? LIMIT 10",
+        (f"%{query.lower()}%", f"%{query.lower()}%"),
+    ).fetchall()
+    if not rows:
+        await update.message.reply_text(f"“{query}” নামে কোনো রেকর্ড পাওয়া যায়নি (নতুন/ইউনিক)।")
+        return
+    lines = [f"• {r[0]} — {r[1]} [{r[3]}]" for r in rows]
+    await update.message.reply_text("🔍 পাওয়া রেকর্ড:\n" + "\n".join(lines))
+
+
 def main() -> None:
     app = ApplicationBuilder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("admin", admin_panel))
+    app.add_handler(CommandHandler("search", search_record))
     app.add_handler(CommandHandler("cancel", cancel))
     app.add_handler(CallbackQueryHandler(select_category))
     app.add_handler(MessageHandler(filters.Document.ALL, handle_document))
