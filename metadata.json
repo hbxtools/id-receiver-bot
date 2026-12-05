@@ -1,0 +1,6 @@
+{
+  "name": "BotStudio",
+  "description": "Telegram বট তৈরি, কমান্ড সিঙ্ক, লাইভ মেসেজ টেস্ট এবং Python/Node.js/Apps Script কোড জেনারেটর অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
